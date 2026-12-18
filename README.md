@@ -21,9 +21,8 @@ Tables and figures are generated within the corresponding analysis scripts.
 ## Supporting Files
 
 - `functions.R`: shared modeling, prediction, weighting, and plotting functions.
-- `packages.R` and `renv.lock`: R package requirements and recorded versions.
+- `packages.R`: R package requirements.
 - `config_template.R`: generic input and output settings, without real local paths.
-- `PUBLIC_RELEASE_CHECKLIST.md`: checks to complete before publication.
 
 ## Restricted Inputs
 
