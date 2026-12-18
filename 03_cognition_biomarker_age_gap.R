@@ -1,122 +1,64 @@
-## Part 3. Association between cognitive aging and biomarker aging
-
+# 3. Derivation and analysis of age-adjusted deviations.
 source("packages.R")
-source("config.R")
 source("functions.R")
+initialize_analysis()
+part1 <- readRDS(file.path(output_dir, "01_cognitive_performance.rds"))
+part2 <- readRDS(file.path(output_dir, "02_biomarker_trajectories.rds"))
+cog <- part1$outcomes$GCC$data
+protein <- part2$protein_long
 
-dir.create(output_dir, showWarnings = FALSE, recursive = TRUE)
-dir.create(file.path(output_dir, "figures"), showWarnings = FALSE)
-
-part1 <- readRDS(file.path(output_dir, "part1_cognitive_aging_results.rds"))
-part2 <- readRDS(file.path(output_dir, "part2_biomarker_aging_results.rds"))
-
-cog_gaps <- part1$data |>
-  dplyr::select(idno, exam, GCC_age_gap)
-
-protein_gaps <- part2$biomarker_gaps |>
-  dplyr::left_join(
-    part2$protein_long |> dplyr::select(idno, exam, protein_name, dplyr::all_of(covariates_part2_part3)),
-    by = c("idno", "exam", "protein_name")
-  ) |>
-  dplyr::distinct()
-
-analysis_data <- protein_gaps |>
-  dplyr::left_join(cog_gaps, by = c("idno", "exam")) |>
-  dplyr::filter(!is.na(GCC_age_gap), !is.na(biomarker_age_gap)) |>
-  dplyr::group_by(protein_name) |>
-  dplyr::mutate(biomarker_age_gap_z = as.numeric(scale(biomarker_age_gap))) |>
-  dplyr::ungroup()
-
-## Attrition IPW.
-## Baseline is defined as Exam 5 among participants contributing an analytic row.
-## The denominator model estimates the probability of observation at each follow-up
-## window using baseline covariates. Weights are truncated at the configured
-## 1st and 99th percentiles.
-baseline <- analysis_data |>
-  dplyr::filter(exam == 5) |>
-  dplyr::distinct(idno, .keep_all = TRUE) |>
-  dplyr::select(idno, dplyr::all_of(covariates_part2_part3))
-
-observed_windows <- analysis_data |>
-  dplyr::distinct(idno, exam) |>
-  dplyr::mutate(observed = 1)
-
-ipw_data <- tidyr::expand_grid(idno = baseline$idno, exam = sort(unique(analysis_data$exam))) |>
-  dplyr::left_join(observed_windows, by = c("idno", "exam")) |>
-  dplyr::mutate(observed = ifelse(is.na(observed), 0, observed)) |>
-  dplyr::left_join(baseline, by = "idno")
-
-denominator_formula <- as.formula(paste("observed ~", paste(covariates_part2_part3, collapse = " + ")))
-numerator_formula <- observed ~ 1
-
-ipw_data$prob_denom <- NA_real_
-ipw_data$prob_num <- NA_real_
-for (visit in sort(unique(ipw_data$exam))) {
-  dat <- ipw_data |> dplyr::filter(exam == visit)
-  den <- glm(denominator_formula, data = dat, family = binomial())
-  num <- glm(numerator_formula, data = dat, family = binomial())
-  ipw_data$prob_denom[ipw_data$exam == visit] <- predict(den, type = "response")
-  ipw_data$prob_num[ipw_data$exam == visit] <- predict(num, type = "response")
+# One cognition observation per analytic window: valid E6 takes priority over
+# MIND-A. MIND-A uses E6 proteins but its own age, date, and clinical covariates.
+cog$window <- ifelse(cog$exam == 6.5, 6, cog$exam)
+cog <- cog |> dplyr::arrange(idno, window, exam) |>
+  dplyr::group_by(idno, window) |> dplyr::slice_head(n = 1) |> dplyr::ungroup()
+protein_fields <- c("idno", "exam", "Assay", "protein_value", "protein_z", "biomarker_gap", "kit_sheet")
+paired <- dplyr::inner_join(cog, dplyr::select(protein, dplyr::all_of(protein_fields)),
+  by = c("idno", "window" = "exam"), relationship = "many-to-many")
+paired$GCC_gap <- paired$age_gap
+paired <- dplyr::select(paired, -age_gap)
+# Kit is a biomarker variable. Cognition input must not supply an unrelated kit.
+if (!"kit_sheet" %in% names(paired)) stop("Ambiguous kit fields: omit kit_sheet from the cognition input.")
+baseline_ids <- unique(paired$idno[paired$window == 5])
+paired <- dplyr::filter(paired, idno %in% baseline_ids)
+check_unique(paired, c("idno", "window", "Assay"))
+paired <- code_covariates(paired, biomarker_covariates)
+check_columns(paired, "exam_days")
+if (any(!is.finite(paired$exam_days))) stop("Assessment dates in days since Exam 1 are required.")
+scaffold <- paired |> dplyr::select(idno, window, exam, age, exam_days, GCC_z_overall,
+  GCC_gap, baseline_age, dplyr::all_of(biomarker_covariates)) |> dplyr::distinct()
+check_unique(scaffold, c("idno", "window"))
+ipw <- observation_ipw(scaffold, protein)
+paired <- dplyr::left_join(paired, ipw$weights, by = c("idno", "window"))
+if (anyNA(paired$weight)) stop("An analytic row lacks its observation weight.")
+# Standardize deviations across all eligible paired rows separately by assay.
+gap_reference <- paired |> dplyr::group_by(Assay) |>
+  dplyr::summarise(gap_mean = mean(biomarker_gap), gap_sd = sd(biomarker_gap),
+    n = dplyr::n(), .groups = "drop")
+if (any(gap_reference$gap_sd <= 0)) stop("Constant biomarker deviation.")
+paired <- dplyr::left_join(paired, gap_reference, by = "Assay") |>
+  dplyr::mutate(biomarker_gap_sd = (biomarker_gap-gap_mean)/gap_sd)
+models <- list(); results <- list(); diagnostics <- list()
+formula <- model_formula("GCC_gap", c("biomarker_gap_sd", biomarker_covariates))
+for (assay in unique(paired$Assay)) {
+  d <- paired[paired$Assay == assay, ]
+  fit <- fit_lmm(formula, d, weights = d$weight)
+  models[[assay]] <- fit
+  results[[assay]] <- dplyr::mutate(exposure_result(fit, "biomarker_gap_sd"), Assay = assay)
+  diagnostics[[assay]] <- dplyr::mutate(attr(fit, "diagnostics"), Assay = assay)
 }
-
-ipw_data <- ipw_data |>
-  dplyr::mutate(
-    ipw = prob_num / prob_denom,
-    ipw_truncated = pmin(
-      pmax(ipw, stats::quantile(ipw, ipw_lower_quantile, na.rm = TRUE)),
-      stats::quantile(ipw, ipw_upper_quantile, na.rm = TRUE)
-    )
-  )
-
-analysis_data <- analysis_data |>
-  dplyr::left_join(ipw_data |> dplyr::select(idno, exam, ipw_truncated), by = c("idno", "exam"))
-
-model_rows <- list()
-for (protein in unique(analysis_data$protein_name)) {
-  dat <- analysis_data |>
-    dplyr::filter(protein_name == protein) |>
-    dplyr::select(idno, GCC_age_gap, biomarker_age_gap_z, ipw_truncated, dplyr::all_of(covariates_part2_part3)) |>
-    dplyr::filter(stats::complete.cases(.))
-
-  if (nrow(dat) < 50) next
-
-  formula <- as.formula(paste("GCC_age_gap ~ biomarker_age_gap_z +", paste(covariates_part2_part3, collapse = " + "), "+ (1 | idno)"))
-  fit <- fit_lmer(formula, dat, weights = dat$ipw_truncated, reml = FALSE)
-  if (is.null(fit)) next
-
-  model_rows[[protein]] <- extract_fixed_terms(fit) |>
-    dplyr::filter(term == "biomarker_age_gap_z") |>
-    dplyr::mutate(
-      protein_name = protein,
-      display_label = label_biomarker(protein),
-      n_participants = dplyr::n_distinct(dat$idno),
-      n_observations = nrow(dat)
-    )
-}
-
-results <- dplyr::bind_rows(model_rows) |>
-  dplyr::mutate(q_value = p.adjust(p.value, method = "fdr"))
-
-make_volcano(
-  results,
-  beta_col = "estimate",
-  p_col = "p.value",
-  q_col = "q_value",
-  title = "Associations between cognition age gap and CNS biomarker age gap",
-  xlab = "Beta for 1-SD higher biomarker age gap",
-  file = file.path(output_dir, "figures", "part3_cognition_biomarker_age_gap_volcano.png")
-)
-
-ipw_summary <- data.frame(
-  n_rows = nrow(ipw_data),
-  min = min(ipw_data$ipw_truncated, na.rm = TRUE),
-  p1 = stats::quantile(ipw_data$ipw_truncated, 0.01, na.rm = TRUE),
-  median = stats::median(ipw_data$ipw_truncated, na.rm = TRUE),
-  p99 = stats::quantile(ipw_data$ipw_truncated, 0.99, na.rm = TRUE),
-  max = max(ipw_data$ipw_truncated, na.rm = TRUE)
-)
-
-write_xlsx(
-  list(gap_associations = results, ipw_summary = ipw_summary),
-  file.path(output_dir, "part3_cognition_biomarker_age_gap_results.xlsx")
-)
+results <- dplyr::bind_rows(results) |> dplyr::mutate(q_value = p.adjust(p_value, "BH"))
+results <- dplyr::left_join(results, dplyr::select(part2$assignments, Assay, cluster, membership_group), by = "Assay")
+save_figure(volcano(results, part2$domains,
+  "IPW-adjusted beta for age-adjusted biomarker deviation"), "part3_deviation_volcano", 6, 4)
+save_figure(volcano(results, part2$domains,
+  "IPW-adjusted beta for age-adjusted biomarker deviation", by_domain = TRUE), "part3_deviation_domains", 8, 5)
+sample_counts <- scaffold |> dplyr::count(window, name = "observations")
+write_results(list(deviation_associations = results, sample_counts = sample_counts,
+  gap_standardization = gap_reference, ipw_model_results = ipw$model_results,
+  ipw_pca_variance = ipw$pca_variance, ipw_diagnostics = ipw$diagnostics,
+  outcome_diagnostics = dplyr::bind_rows(diagnostics)), "03_age_adjusted_deviations.xlsx")
+saveRDS(list(data = paired, scaffold = scaffold, results = results, models = models,
+  ipw = ipw, gap_reference = gap_reference, domains = part2$domains),
+  file.path(output_dir, "03_age_adjusted_deviations.rds"))
+message("Section 3 complete. Unit E5 weights; visit-specific stabilized follow-up weights.")

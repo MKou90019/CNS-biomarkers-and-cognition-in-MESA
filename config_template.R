@@ -1,37 +1,38 @@
-## Copy this file to config.R and edit paths locally.
-## Do not commit config.R to GitHub.
+# Copy to config.R (excluded from Git) and edit locally. All paths must remain
+# outside this public code directory. Input preparation is not part of this release.
+cognition_file <- "../private_inputs/analysis_ready_cognition.rds"
+biomarker_file <- "../private_inputs/analysis_ready_biomarkers_long.rds"
+domain_file <- "../private_inputs/biomarker_domains.csv"
+output_dir <- "../private_results"
 
-output_dir <- "results"
-
-cognition_file <- "path/to/analysis_ready_cognition_long.csv"
-covariate_file <- "path/to/analysis_ready_covariates_long.csv"
-alamar_file <- "path/to/analysis_ready_alamar_long.csv"
-domain_file <- "path/to/alamar_domain_mapping.csv"
-
-id_var <- "idno"
-exam_var <- "exam"
-age_var <- "age"
-gcc_var <- "GCC"
-cog_valid_var <- "cogvalid"
-kit_var <- "kit_sheet"
-outlier_var <- "sample_outlier"
-
-abeta40_var <- "Abeta40"
-abeta42_var <- "Abeta42"
-abeta_ratio_var <- "abeta42_40_ratio"
-apoe4_protein_var <- "APOE4"
-
-covariates_part1 <- c(
-  "gender", "race", "edu_r", "site", "egfr_binary",
-  "obesity", "hypertension", "diabetes", "apoe_e4_carrier"
+core_covariates <- c("gender", "race", "edu_r", "site", "egfr_binary",
+  "obesity", "hypertension", "diabetes", "apoe_e4_carrier")
+biomarker_covariates <- c(core_covariates, "kit_sheet")
+# Explicit reference levels; remaining site/kit levels are supplied by the inputs.
+factor_levels <- list(
+  gender = c("Female", "Male"),
+  race = c("White", "Chinese American", "Black", "Hispanic"),
+  edu_r = c("High school or lower", "Some college", "Bachelor degree and higher"),
+  egfr_binary = c("No CKD (eGFR>=60)", "Potential CKD (eGFR<60)"),
+  obesity = c("No obesity", "Obesity", "Missing"),
+  hypertension = c("No hypertension", "Hypertension", "Missing"),
+  diabetes = c("No diabetes", "Diabetes", "Missing"),
+  apoe_e4_carrier = c("Non-carrier", "Carrier", "Missing")
 )
-
-covariates_part2_part3 <- c(
-  "gender", "race", "edu_r", "site", "egfr_binary",
-  "obesity", "hypertension", "diabetes", "apoe4_carrier_from_npq", "kit_sheet"
-)
-
 age_center <- 70
-spline_df <- 3
-ipw_lower_quantile <- 0.01
-ipw_upper_quantile <- 0.99
+age_knots <- c(68, 76)
+age_boundaries <- c(53, 105)
+prediction_ages <- 55:90
+minimum_support <- 100L
+expected_biomarkers <- 129L
+cluster_candidates <- 2:8
+adopted_clusters <- 2L
+cluster_bootstrap_replicates <- 100L
+cluster_bootstrap_seed <- 20261127L
+paired_bootstrap_replicates <- 1000L
+paired_bootstrap_seed <- 20261205L
+# These analyses require the optional fields described in README.md.
+run_deviation_subgroups <- TRUE
+run_paired_ptau_bootstrap <- TRUE
+run_selection_weight_sensitivity <- TRUE
+run_dementia_exclusion <- TRUE
