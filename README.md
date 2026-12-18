@@ -13,7 +13,7 @@ data, fitted models, and analysis results are not included.
 | --- | --- | --- |
 | Longitudinal modeling of cognitive performance | `01_cognitive_aging.R` | Mixed-effects models of GCC, CASI, Digit Symbol Coding, and Digit Span; predicted trajectories, rates of cognitive change, and GCC subgroup analyses. |
 | Longitudinal modeling and clustering of biomarker trajectories | `02_biomarker_aging_and_clustering.R` | Mixed-effects models of 129 CNS biomarkers; predicted age-related trajectories, hierarchical clustering, and bootstrap assessment of cluster stability. |
-| Derivation and analysis of age-adjusted deviations | `03_cognition_biomarker_age_gap.R` | Age-adjusted cognitive and biomarker deviations; inverse probability of observation weighting; associations between biomarker deviations and cognitive deviations. |
+| Derivation and analysis of age-adjusted deviations | `03_cognition_biomarker_deviation.R` | Age-adjusted cognitive and biomarker deviations; inverse probability of observation weighting; associations between biomarker deviations and cognitive deviations. |
 | Sensitivity and secondary analyses | `04_sensitivity_secondary.R` | Conventional observed-level models, change-by-change analyses, paired p-tau comparisons, selection-weighting analyses, baseline-only analyses, dementia exclusions, and subgroup analyses. |
 
 Tables and figures are generated within the corresponding analysis scripts.
